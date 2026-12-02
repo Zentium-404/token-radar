@@ -1,0 +1,194 @@
+:root {
+    --bg-color: #0a0a0c;
+    --panel-bg: #141418;
+    --accent: #00ffaa;
+    --text-main: #e0e0e6;
+    --text-dim: #9494a2;
+    --border: #2a2a32;
+    --red: #ff4d4d;
+    --green: #00ffaa;
+}
+
+body {
+    background-color: var(--bg-color);
+    color: var(--text-main);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    margin: 0;
+    padding: 0;
+    line-height: 1.4;
+}
+
+header {
+    background: var(--panel-bg);
+    border-bottom: 1px solid var(--border);
+    padding: 1rem;
+}
+
+.header-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+}
+
+.header-top h1 {
+    margin: 0;
+    font-size: 1.5rem;
+    color: var(--accent);
+}
+
+.meta-info {
+    font-size: 0.8rem;
+    color: var(--text-dim);
+    display: flex;
+    gap: 1rem;
+}
+
+.stats-strip {
+    display: flex;
+    gap: 2rem;
+    font-size: 0.85rem;
+    color: var(--text-dim);
+    padding: 0.5rem 0;
+    border-top: 1px solid var(--border);
+}
+
+.stat-item span {
+    color: var(--text-main);
+    font-weight: bold;
+}
+
+.controls {
+    display: flex;
+    gap: 0.5rem;
+    padding: 1rem;
+    background: var(--panel-bg);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+}
+
+.controls input, .controls select {
+    background: #1e1e24;
+    border: 1px solid var(--border);
+    color: var(--text-main);
+    padding: 0.4rem;
+    border-radius: 4px;
+    font-size: 0.85rem;
+}
+
+.controls input { flex-grow: 1; min-width: 200px; }
+
+.table-container {
+    padding: 1rem;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+th {
+    text-align: left;
+    color: var(--text-dim);
+    font-weight: 500;
+    padding: 8px;
+    border-bottom: 2px solid var(--border);
+    text-transform: uppercase;
+    font-size: 11px;
+}
+
+td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+}
+
+tr:hover td {
+    background: #1a1a20;
+}
+
+.badge {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: #2a2a32;
+    font-size: 10px;
+    margin-right: 3px;
+    color: var(--text-dim);
+}
+
+.val-up { color: var(--green); }
+.val-down { color: var(--red); }
+.bold { font-weight: bold; color: var(--accent); }
+
+.live-section {
+    padding: 1rem;
+    margin-top: 2rem;
+    border-top: 1px solid var(--border);
+}
+
+.live-section h2 {
+    font-size: 1.2rem;
+    margin-bottom: 1rem;
+}
+
+.formula-section {
+    padding: 2rem 1rem;
+    background: var(--panel-bg);
+    border-top: 1px solid var(--border);
+}
+
+.formula-box {
+    max-width: 800px;
+    margin: 0 auto;
+    color: var(--text-dim);
+    font-size: 0.9rem;
+}
+
+.detail-panel {
+    position: fixed;
+    top: 0;
+    right: -400px;
+    width: 400px;
+    height: 100%;
+    background: var(--panel-bg);
+    border-left: 1px solid var(--border);
+    transition: right 0.3s ease;
+    z-index: 1000;
+    box-shadow: -5px 0 15px rgba(0,0,0,0.5);
+}
+
+.detail-panel.open {
+    right: 0;
+}
+
+.panel-content {
+    padding: 1.5rem;
+    height: 100%;
+    overflow-y: auto;
+    position: relative;
+}
+
+#close-panel {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    font-size: 1.5rem;
+    cursor: pointer;
+}
+
+.plan-step {
+    margin-bottom: 1rem;
+    padding-left: 1rem;
+    border-left: 2px solid var(--accent);
+}
+
+.plan-step strong {
+    display: block;
+    color: var(--text-main);
+    margin-bottom: 0.2rem;
+}

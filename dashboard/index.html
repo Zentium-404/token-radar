@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Token Launch Radar</title>
+    <link rel="stylesheet" href="app.css">
+</head>
+<body>
+    <header>
+        <div class="header-top">
+            <h1>Token Launch Radar</h1>
+            <div class="meta-info">
+                <span>As of: <span id="as-of">-</span></span>
+                <span>Source: <span id="source">-</span></span>
+                <span>Model: <span id="model-version">-</span></span>
+            </div>
+        </div>
+        <div class="stats-strip" id="stats-strip">
+            <div class="stat-item">Watchlist: <span id="stat-watchlist">-</span></div>
+            <div class="stat-item">Board: <span id="stat-board">-</span></div>
+            <div class="stat-item">Early: <span id="stat-early">-</span></div>
+            <div class="stat-item">Live: <span id="stat-live">-</span></div>
+            <div class="stat-item">Total TVL: <span id="stat-tvl">-</span></div>
+        </div>
+    </header>
+
+    <main>
+        <section class="controls">
+            <input type="text" id="search-box" placeholder="Search protocols...">
+            <select id="filter-category">
+                <option value="">All Categories</option>
+            </select>
+            <select id="filter-chain">
+                <option value="">All Chains</option>
+            </select>
+            <select id="sort-select">
+                <option value="implied_value_usd">Implied Value</option>
+                <option value="tvl_usd">TVL</option>
+                <option value="growth_multiplier">Growth</option>
+            </select>
+        </section>
+
+        <section class="table-container">
+            <table id="radar-table">
+                <thead>
+                    <tr>
+                        <th>Rank</th>
+                        <th>Protocol</th>
+                        <th>Category</th>
+                        <th>Chains</th>
+                        <th>TVL</th>
+                        <th>7d %</th>
+                        <th>Age</th>
+                        <th>Implied Value</th>
+                        <th>Growth</th>
+                        <th>Maturity</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </section>
+
+        <section class="live-section">
+            <h2>Live Tokens</h2>
+            <table id="live-table">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Market Cap</th>
+                        <th>TVL</th>
+                        <th>Change 7d</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </section>
+
+        <section class="formula-section">
+            <div class="formula-box">
+                <h3>How the Score Works</h3>
+                <div id="formula-explanation"></div>
+                <p>The Implied Value is calculated based on the protocol's TVL, growth trajectory, and maturity multipliers compared to benchmarked successful launches in the same category.</p>
+            </div>
+        </section>
+    </main>
+
+    <div id="detail-panel" class="detail-panel">
+        <div class="panel-content">
+            <button id="close-panel">&times;</button>
+            <div id="panel-body"></div>
+        </div>
+    </div>
+
+    <script src="data.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
