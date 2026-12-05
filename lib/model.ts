@@ -23,6 +23,42 @@ export interface ModelConstants {
   CATEGORY_WEIGHTS: Record<string, number>;
   STRONG_CATEGORIES: string[];
   WEAK_CATEGORIES: string[];
+  fitted_farm_constants: {
+    category: Record<string, { setup_minutes: number; weekly_minutes: number; setup_transactions: number; weekly_transactions: number }>;
+    gas_usd_per_transaction: Record<string, number>;
+    default_gas_usd_per_transaction: number;
+    extra_chain_review_minutes: number;
+    verification_minutes: number;
+    withdrawal_test_minutes: number;
+    withdrawal_test_transactions: number;
+    exit_review_minutes: number;
+    news_minutes_weekly: number;
+    upkeep_weeks: number;
+    test_position_usd: [number, number];
+    cost_basis: string;
+  };
+}
+
+export interface FittedFactor {
+  multiplier: number;
+  sample_count: number;
+  median_ratio: number | null;
+  status: 'fitted' | 'thin sample' | 'no samples' | 'zero baseline';
+}
+
+export interface FittedModel extends ModelConstants {
+  fitted_category_weights: Record<string, FittedFactor>;
+  fitted_growth_premium: Record<string, FittedFactor>;
+  fitted_age_buckets: Record<string, FittedFactor>;
+  peers_record: { live_samples: number; token_share: number; overall_median_ratio: number; snapshot_samples: number };
+  token_odds_fit: {
+    smoothing: number;
+    clamp: [number, number];
+    token_definition: string;
+    age_tvl_cells: Record<string, { sample_count: number; token_count: number }>;
+    category_token_share: Record<string, number>;
+    tvl_buckets: string[];
+  };
 }
 
 export interface RadarRow {
@@ -37,6 +73,12 @@ export interface RadarRow {
   listed_at: string | null;
   age_days: number;
   implied_value_usd: number;
+  token_odds: number;
+  expected_value_usd: number;
+  farm_total_cost_usd: number;
+  farm_hours_setup: number;
+  farm_hours_weekly: number;
+  watchlist: boolean;
   score_usd: number;
   ci_low_usd: number;
   ci_high_usd: number;
@@ -69,8 +111,12 @@ export interface RadarData {
   as_of: string;
   source: string;
   floor_usd: number;
-  model: ModelConstants;
+  model: FittedModel;
   model_version: string;
+  fitted_category_weights: FittedModel['fitted_category_weights'];
+  fitted_growth_premium: FittedModel['fitted_growth_premium'];
+  fitted_age_buckets: FittedModel['fitted_age_buckets'];
+  peers_record: FittedModel['peers_record'];
   watchlist_size: number;
   board_size: number;
   early_size: number;
@@ -87,19 +133,33 @@ export class SnapshotError extends Error {
 }
 
 export const MODEL: ModelConstants = {
-  CATEGORY_WEIGHTS: {
-    'DEXs': 1.5,
-    'Lending': 1.5,
-    'CDP': 1.5,
-    'Perps': 1.5,
-    'NFT': 0.5,
-    'Games': 0.5,
+  // Empty legacy fields; valuation uses only snapshot-fitted factors.
+  CATEGORY_WEIGHTS: {},
+  STRONG_CATEGORIES: [],
+  WEAK_CATEGORIES: [],
+  fitted_farm_constants: {
+    category: {
+      DEXs: { setup_minutes: 30, weekly_minutes: 15, setup_transactions: 3, weekly_transactions: 1 },
+      Lending: { setup_minutes: 25, weekly_minutes: 10, setup_transactions: 2, weekly_transactions: 1 },
+      CDP: { setup_minutes: 40, weekly_minutes: 15, setup_transactions: 3, weekly_transactions: 1 },
+      Perps: { setup_minutes: 35, weekly_minutes: 20, setup_transactions: 3, weekly_transactions: 2 },
+      default: { setup_minutes: 30, weekly_minutes: 15, setup_transactions: 2, weekly_transactions: 1 },
+    },
+    gas_usd_per_transaction: { Ethereum: 3, Base: 0.25, Arbitrum: 0.5, Optimism: 0.5, Solana: 0.05 },
+    default_gas_usd_per_transaction: 1,
+    extra_chain_review_minutes: 5,
+    verification_minutes: 10,
+    withdrawal_test_minutes: 10,
+    withdrawal_test_transactions: 1,
+    exit_review_minutes: 5,
+    news_minutes_weekly: 5,
+    upkeep_weeks: 4,
+    test_position_usd: [50, 100],
+    cost_basis: 'Planning estimates, not observed gas quotes: one setup plus four weekly upkeep visits; gas only, excluding refundable principal, bridging, trading fees and funding.',
   },
-  STRONG_CATEGORIES: ['DEXs', 'Lending', 'CDP', 'Perps'],
-  WEAK_CATEGORIES: ['NFT', 'Games'],
 };
 
-export const MODEL_VERSION = '2.0.0';
+export const MODEL_VERSION = '3.0.0';
 
 export function isPreToken(p: SnapshotProtocol): boolean {
   return !p.gecko_id && !p.symbol;
@@ -115,22 +175,104 @@ export function ageDays(listedAt: string | null, asOf: string): number {
   return Math.max(0, Math.floor((snapshotTime - listedTime) / (1000 * 60 * 60 * 24)));
 }
 
-function scoreFactors(p: SnapshotProtocol, categoryMedian: number, age: number): RadarRow['score_factors'] {
-  // Linear decay reaches 0.15 at three years and stays there thereafter.
-  const ageFactor = age >= 365 * 3 ? 0.15 : 1 - 0.85 * age / (365 * 3);
+function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function growthBucket(change: number | null): string {
+  return change === null || change <= 0 ? 'null/<=0' : change <= 10 ? '0-10' : change <= 25 ? '10-25' : '>25';
+}
+
+function ageBucket(age: number): string {
+  return age < 180 ? '0-180d' : age < 540 ? '180-540d' : age < 1080 ? '540-1080d' : 'older';
+}
+
+function tvlBucket(tvl: number): string {
+  return tvl < 50e6 ? '<50M' : tvl < 250e6 ? '50-250M' : tvl < 1e9 ? '250M-1B' : '>=1B';
+}
+
+function hasToken(p: SnapshotProtocol): boolean {
+  return p.mcap_usd !== null || !isPreToken(p);
+}
+
+export function fitModel(snapshot: Snapshot): FittedModel {
+  const live = snapshot.protocols.filter(p => p.mcap_usd !== null && p.tvl_usd > 0);
+  const overallMedian = median(live.map(p => p.mcap_usd! / p.tvl_usd)) ?? 1;
+  const fit = (peers: SnapshotProtocol[], category = false): FittedFactor => {
+    const ratio = median(peers.map(p => p.mcap_usd! / p.tvl_usd));
+    const thin = category && peers.length < 5;
+    const multiplier = thin || ratio === null || overallMedian <= 0 ? 1 : ratio / overallMedian;
+    return {
+      multiplier: category ? Math.max(0.6, Math.min(1.8, multiplier)) : multiplier,
+      sample_count: peers.length,
+      median_ratio: ratio,
+      status: thin ? 'thin sample' : ratio === null ? 'no samples' : overallMedian <= 0 ? 'zero baseline' : 'fitted',
+    };
+  };
+  const categories = [...new Set(snapshot.protocols.map(p => p.category))].sort();
+  const categoryWeights: Record<string, FittedFactor> = {};
+  const categoryTokenShare: Record<string, number> = {};
+  for (const category of categories) {
+    categoryWeights[category] = fit(live.filter(p => p.category === category), true);
+    const peers = snapshot.protocols.filter(p => p.category === category);
+    categoryTokenShare[category] = peers.filter(hasToken).length / peers.length;
+  }
+  const growthPremium: Record<string, FittedFactor> = {};
+  for (const bucket of ['null/<=0', '0-10', '10-25', '>25']) {
+    growthPremium[bucket] = fit(live.filter(p => growthBucket(p.change_7d) === bucket));
+  }
+  const ageBuckets: Record<string, FittedFactor> = {};
+  const cells: FittedModel['token_odds_fit']['age_tvl_cells'] = {};
+  const tvlBuckets = ['<50M', '50-250M', '250M-1B', '>=1B'];
+  for (const bucket of ['0-180d', '180-540d', '540-1080d', 'older']) {
+    ageBuckets[bucket] = fit(live.filter(p => ageBucket(ageDays(p.listed_at, snapshot.as_of)) === bucket));
+    for (const tvl of tvlBuckets) {
+      const peers = snapshot.protocols.filter(p => ageBucket(ageDays(p.listed_at, snapshot.as_of)) === bucket && tvlBucket(p.tvl_usd) === tvl);
+      cells[`${bucket}|${tvl}`] = { sample_count: peers.length, token_count: peers.filter(hasToken).length };
+    }
+  }
+  return {
+    ...MODEL,
+    fitted_category_weights: categoryWeights,
+    fitted_growth_premium: growthPremium,
+    fitted_age_buckets: ageBuckets,
+    peers_record: {
+      live_samples: live.length,
+      token_share: snapshot.protocols.length ? snapshot.protocols.filter(hasToken).length / snapshot.protocols.length : 0,
+      overall_median_ratio: overallMedian,
+      snapshot_samples: snapshot.protocols.length,
+    },
+    token_odds_fit: {
+      smoothing: 5,
+      clamp: [0.05, 0.9],
+      token_definition: 'Current token evidence: mcap_usd non-null or gecko_id/symbol present; a snapshot token share, not an eventual-launch probability. Missing listed_at uses the older age bucket.',
+      age_tvl_cells: cells,
+      category_token_share: categoryTokenShare,
+      tvl_buckets: tvlBuckets,
+    },
+  };
+}
+
+function scoreFactors(p: SnapshotProtocol, categoryMedian: number, age: number, model: FittedModel): RadarRow['score_factors'] {
+  const ageFactor = model.fitted_age_buckets[ageBucket(age)]?.multiplier ?? 1;
   return {
     tvl_usd: p.tvl_usd,
-    growth_applied: Math.max(0, Math.min(2, p.change_7d ?? 0)),
+    growth_applied: model.fitted_growth_premium[growthBucket(p.change_7d)]?.multiplier ?? 1,
     age_factor: ageFactor,
-    category_weight: MODEL.CATEGORY_WEIGHTS[p.category] ?? 1.0,
+    category_weight: model.fitted_category_weights[p.category]?.multiplier ?? 1,
     chain_bonus: Math.min(1.4, 1 + 0.05 * Math.max(0, p.chains.length - 1)),
     comparable_component: p.tvl_usd * categoryMedian * ageFactor,
   };
 }
 
-export function impliedValue(p: SnapshotProtocol, categoryMedian: number, asOf: string): number {
-  const factors = scoreFactors(p, categoryMedian, ageDays(p.listed_at, asOf));
-  const base = factors.tvl_usd * (1 + factors.growth_applied) * factors.age_factor
+export function impliedValue(p: SnapshotProtocol, categoryMedian: number, asOf: string, model: FittedModel = fitModel({ as_of: asOf, protocols: [], source: '', floor_usd: 0, watchlist: [] })): number {
+  const factors = scoreFactors(p, categoryMedian, ageDays(p.listed_at, asOf), model);
+  // Anchor both halves of the legacy blend to observed peer mcap/TVL ratios.
+  // growth_applied is already a peer multiplier, not a percentage or an increment.
+  const base = factors.tvl_usd * model.peers_record.overall_median_ratio * factors.growth_applied * factors.age_factor
     * factors.category_weight * factors.chain_bonus;
   return Math.floor(Math.max(1, 0.5 * base + 0.5 * factors.comparable_component));
 }
@@ -174,10 +316,17 @@ export function boardIssue(snapshot: Snapshot, rows: RadarRow[]): string | null 
   return null;
 }
 
-export function farmSteps(p: SnapshotProtocol, age: number): string[] {
+function farmPlan(p: SnapshotProtocol, age: number, constants = MODEL.fitted_farm_constants) {
   const chains = p.chains.slice(0, 3).join(', ') || 'the verified deployment chain (none is listed in this snapshot)';
   const primaryChain = p.chains[0] || 'the verified deployment chain';
   const hold = Math.max(4, Math.min(52, Math.ceil(age / 7)));
+  const budget = constants.category[p.category] ?? constants.category.default;
+  const gas = constants.gas_usd_per_transaction[primaryChain] ?? constants.default_gas_usd_per_transaction;
+  const verificationMinutes = constants.verification_minutes + Math.max(0, p.chains.length - 1) * constants.extra_chain_review_minutes;
+  const setupGas = budget.setup_transactions * gas;
+  const weeklyGas = budget.weekly_transactions * gas;
+  const withdrawalGas = constants.withdrawal_test_transactions * gas;
+  const [positionLow, positionHigh] = constants.test_position_usd;
   let action: string;
   let weeklyCheck: string;
   switch (p.category) {
@@ -201,25 +350,40 @@ export function farmSteps(p: SnapshotProtocol, age: number): string[] {
       action = `deposit a small amount into the flagship vault for its ${p.category} offering after checking the underlying assets, withdrawal queue and strategy risks`;
       weeklyCheck = 'review the vault strategy, fees and withdrawal queue; add or rebalance a small deposit only if the strategy still suits you';
   }
-  return [
-    `Open ${p.name}'s official app and compare its listed deployments on ${chains}. Start on ${primaryChain}, confirm contract addresses from the docs and reserve native gas for both entry and withdrawal.`,
-    `On ${primaryChain}, use ${p.name} to ${action}. Record the transaction hash and your starting balance so you can measure the result.`,
-    `Once each week, revisit ${p.name} on ${chains}: ${weeklyCheck}. Log balances, transaction hashes and any points shown in the official app.`,
-    `Plan a ${hold}-week hold window for ${p.name} on ${primaryChain}, derived from its ${age}-day snapshot age (age rounded up to weeks, bounded to 4-52 weeks). Reassess weekly and exit sooner if liquidity or protocol conditions deteriorate.`,
-    `For ${p.name} on ${chains}, practice wallet hygiene: use a separate farming wallet, send a tiny test transaction before the main deposit, limit token approvals and test a small withdrawal before increasing size.`,
-    `Check ${p.name}'s official announcements and governance forum weekly for token news affecting ${chains}, including eligibility dates and claim rules. Bookmark verified links and confirm any claim contract in the docs before signing.`,
+  const steps = [
+    `Open ${p.name}'s official app and compare deployments on ${chains}. Start on ${primaryChain} and confirm contract addresses. Budget ${verificationMinutes} minutes for verification; this read-only step costs $0 in gas.`,
+    `On ${primaryChain}, use ${p.name} to ${action}. Start with a $${positionLow}–$${positionHigh} test position (refundable capital, not included in costs). Allow ${budget.setup_minutes} minutes and about $${setupGas} in gas for entry and approvals.`,
+    `Once each week, revisit ${p.name} on ${primaryChain}: ${weeklyCheck}. Log balances and any points in the official app. Budget ${budget.weekly_minutes} minutes and about $${weeklyGas} in gas per weekly visit for ${constants.upkeep_weeks} weeks.`,
+    `Plan a ${hold}-week hold window for ${p.name} on ${primaryChain}, derived from its ${age}-day snapshot age and bounded to 4–52 weeks. Spend ${constants.exit_review_minutes} minutes setting exit conditions ($0 gas); the monthly cost estimate covers only ${constants.upkeep_weeks} upkeep visits.`,
+    `For ${p.name} on ${primaryChain}, use a separate wallet, limit approvals and test a small withdrawal before increasing size. Allow ${constants.withdrawal_test_minutes} minutes and about $${withdrawalGas} in gas for this withdrawal test.`,
+    `Check ${p.name}'s official announcements and governance forum for token news on ${chains}, eligibility dates and claim rules. Bookmark verified links. Allow ${constants.news_minutes_weekly} minutes weekly; this read-only check costs $0 in gas.`,
   ];
+  return {
+    steps,
+    total_cost_usd: Math.round((setupGas + withdrawalGas + constants.upkeep_weeks * weeklyGas) * 100) / 100,
+    hours_setup: (verificationMinutes + budget.setup_minutes + constants.exit_review_minutes + constants.withdrawal_test_minutes) / 60,
+    hours_weekly: (budget.weekly_minutes + constants.news_minutes_weekly) / 60,
+  };
 }
 
-export function radarRow(p: SnapshotProtocol, val: number, rank: number, asOf: string, categoryMedian: number): RadarRow {
+export function farmSteps(p: SnapshotProtocol, age: number): string[] {
+  return farmPlan(p, age).steps;
+}
+
+export function radarRow(p: SnapshotProtocol, val: number, rank: number, asOf: string, categoryMedian: number, model: FittedModel = fitModel({ as_of: asOf, protocols: [], source: '', floor_usd: 0, watchlist: [] }), watchlist = false): RadarRow {
   const age = ageDays(p.listed_at, asOf);
-  const factors = scoreFactors(p, categoryMedian, age);
+  const factors = scoreFactors(p, categoryMedian, age, model);
   // Heuristic 90%-style band, not a statistically calibrated confidence interval.
   // Each missing signal and each chain short of three widens the band.
   const bandPercent = 25 + (p.change_7d === null ? 20 : 0)
     + (p.listed_at === null ? 20 : 0) + 10 * Math.max(0, 3 - p.chains.length);
   const band = bandPercent / 100;
-  const steps = farmSteps(p, age);
+  const plan = farmPlan(p, age, model.fitted_farm_constants);
+  const oddsFit = model.token_odds_fit;
+  const cell = oddsFit.age_tvl_cells[`${ageBucket(age)}|${tvlBucket(p.tvl_usd)}`] ?? { token_count: 0, sample_count: 0 };
+  const prior = oddsFit.category_token_share[p.category] ?? model.peers_record.token_share;
+  const odds = hasToken(p) ? 1 : Math.max(oddsFit.clamp[0], Math.min(oddsFit.clamp[1],
+    (cell.token_count + oddsFit.smoothing * prior) / (cell.sample_count + oddsFit.smoothing)));
   
   return {
     rank,
@@ -233,6 +397,12 @@ export function radarRow(p: SnapshotProtocol, val: number, rank: number, asOf: s
     listed_at: p.listed_at,
     age_days: age,
     implied_value_usd: val,
+    token_odds: odds,
+    expected_value_usd: Math.floor(val * odds),
+    farm_total_cost_usd: plan.total_cost_usd,
+    farm_hours_setup: plan.hours_setup,
+    farm_hours_weekly: plan.hours_weekly,
+    watchlist,
     score_usd: val,
     ci_low_usd: Math.max(1, Math.floor(val * (1 - band))),
     ci_high_usd: Math.ceil(val * (1 + band)),
@@ -241,35 +411,24 @@ export function radarRow(p: SnapshotProtocol, val: number, rank: number, asOf: s
     score_factors: factors,
     growth_multiplier: factors.growth_applied,
     maturity_multiplier: factors.age_factor,
-    farm_steps: steps,
+    farm_steps: plan.steps,
   };
 }
 
 export function buildRadar(snapshot: Snapshot): RadarData {
   const protocols = snapshot.protocols;
+  const model = fitModel(snapshot);
   const catMedians: Record<string, number> = {};
   
-  for (const cat of new Set(protocols.map(p => p.category))) {
-    const ratios = protocols
-      .filter(p => p.category === cat && p.mcap_usd !== null && p.tvl_usd > 0)
-      .map(p => p.mcap_usd! / p.tvl_usd)
-      .sort((a, b) => a - b);
-    
-    if (ratios.length > 0) {
-      const middle = Math.floor(ratios.length / 2);
-      catMedians[cat] = ratios.length % 2 === 0
-        ? (ratios[middle - 1] + ratios[middle]) / 2
-        : ratios[middle];
-    } else {
-      catMedians[cat] = 1.0;
-    }
+  for (const [category, factor] of Object.entries(model.fitted_category_weights)) {
+    catMedians[category] = factor.median_ratio ?? model.peers_record.overall_median_ratio;
   }
   
   const candidates: { p: SnapshotProtocol; val: number }[] = [];
   const watchlistSet = new Set(snapshot.watchlist);
   
   for (const p of protocols) {
-    const val = impliedValue(p, catMedians[p.category] ?? 1.0, snapshot.as_of);
+    const val = impliedValue(p, catMedians[p.category] ?? model.peers_record.overall_median_ratio, snapshot.as_of, model);
     if (watchlistSet.has(p.slug) || (isPreToken(p) && p.tvl_usd < snapshot.floor_usd)) {
       candidates.push({ p, val });
     }
@@ -291,7 +450,7 @@ export function buildRadar(snapshot: Snapshot): RadarData {
     return a.p.slug.localeCompare(b.p.slug);
   });
   
-  const rows = finalSet.map((c, i) => radarRow(c.p, c.val, i + 1, snapshot.as_of, catMedians[c.p.category] ?? 1.0));
+  const rows = finalSet.map((c, i) => radarRow(c.p, c.val, i + 1, snapshot.as_of, catMedians[c.p.category] ?? model.peers_record.overall_median_ratio, model, watchlistSet.has(c.p.slug)));
   const liveProtocols = protocols.filter(p => p.mcap_usd !== null);
   const live = liveProtocols
     .sort((a, b) => b.mcap_usd! - a.mcap_usd!)
@@ -310,8 +469,12 @@ export function buildRadar(snapshot: Snapshot): RadarData {
     as_of: snapshot.as_of,
     source: snapshot.source,
     floor_usd: snapshot.floor_usd,
-    model: MODEL,
+    model,
     model_version: MODEL_VERSION,
+    fitted_category_weights: model.fitted_category_weights,
+    fitted_growth_premium: model.fitted_growth_premium,
+    fitted_age_buckets: model.fitted_age_buckets,
+    peers_record: model.peers_record,
     watchlist_size: snapshot.watchlist.length,
     board_size: rows.length,
     early_size: rows.length,
