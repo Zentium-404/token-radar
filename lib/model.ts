@@ -25,8 +25,18 @@ export interface ModelConstants {
   WEAK_CATEGORIES: string[];
   fitted_farm_constants: {
     category: Record<string, { setup_minutes: number; weekly_minutes: number; setup_transactions: number; weekly_transactions: number }>;
-    gas_usd_per_transaction: Record<string, number>;
-    default_gas_usd_per_transaction: number;
+    cost_tiers: { min_tvl_usd: number; test_position_usd: number; target_position_usd: number }[];
+    default_cost_tier: { test_position_usd: number; target_position_usd: number };
+    gas_tiers: Record<string, { chains: string[]; range_usd: [number, number]; estimate_usd: number }>;
+    default_gas_tier: string;
+    buffer_min_usd: number;
+    buffer_rate: number;
+    setup_hours_range: [number, number];
+    weekly_hours_range: [number, number];
+    minutes_per_hour: number;
+    currency_scale: number;
+    days_per_week: number;
+    hold_weeks_range: [number, number];
     extra_chain_review_minutes: number;
     verification_minutes: number;
     withdrawal_test_minutes: number;
@@ -34,7 +44,6 @@ export interface ModelConstants {
     exit_review_minutes: number;
     news_minutes_weekly: number;
     upkeep_weeks: number;
-    test_position_usd: [number, number];
     cost_basis: string;
   };
 }
@@ -76,6 +85,12 @@ export interface RadarRow {
   token_odds: number;
   expected_value_usd: number;
   farm_total_cost_usd: number;
+  suggested_initial_position_usd: number;
+  target_position_usd: number;
+  monthly_gas_usd: number;
+  farm_buffer_usd: number;
+  farm_monthly_transactions: number;
+  farm_gas_usd_per_transaction: number;
   farm_hours_setup: number;
   farm_hours_weekly: number;
   watchlist: boolean;
@@ -145,21 +160,39 @@ export const MODEL: ModelConstants = {
       Perps: { setup_minutes: 35, weekly_minutes: 20, setup_transactions: 3, weekly_transactions: 2 },
       default: { setup_minutes: 30, weekly_minutes: 15, setup_transactions: 2, weekly_transactions: 1 },
     },
-    gas_usd_per_transaction: { Ethereum: 3, Base: 0.25, Arbitrum: 0.5, Optimism: 0.5, Solana: 0.05 },
-    default_gas_usd_per_transaction: 1,
-    extra_chain_review_minutes: 5,
+    cost_tiers: [
+      { min_tvl_usd: 1e9, test_position_usd: 100, target_position_usd: 500 },
+      { min_tvl_usd: 50e6, test_position_usd: 50, target_position_usd: 250 },
+      { min_tvl_usd: 0, test_position_usd: 25, target_position_usd: 100 },
+    ],
+    default_cost_tier: { test_position_usd: 10, target_position_usd: 50 },
+    gas_tiers: {
+      ethereum: { chains: ['Ethereum', 'Ethereum Mainnet'], range_usd: [3, 8], estimate_usd: 5 },
+      solana: { chains: ['Solana'], range_usd: [0.02, 0.02], estimate_usd: 0.02 },
+      l2: { chains: ['Base', 'Arbitrum', 'Arbitrum One', 'Optimism', 'OP Mainnet', 'Polygon zkEVM', 'zkSync Era', 'ZKsync Era', 'Starknet', 'Scroll', 'Linea', 'Blast', 'Mantle', 'Manta', 'Mode', 'Metis', 'Boba', 'Zora', 'Fraxtal', 'Unichain', 'Soneium', 'World Chain', 'Abstract'], range_usd: [0.1, 0.5], estimate_usd: 0.25 },
+      other: { chains: [], range_usd: [0.5, 2], estimate_usd: 1 },
+    },
+    default_gas_tier: 'other',
+    buffer_min_usd: 25,
+    buffer_rate: 0.25,
+    setup_hours_range: [0.5, 3],
+    weekly_hours_range: [0.25, 1],
+    minutes_per_hour: 60,
+    currency_scale: 100,
+    days_per_week: 7,
+    hold_weeks_range: [4, 52],
+    extra_chain_review_minutes: 15,
     verification_minutes: 10,
     withdrawal_test_minutes: 10,
     withdrawal_test_transactions: 1,
     exit_review_minutes: 5,
     news_minutes_weekly: 5,
     upkeep_weeks: 4,
-    test_position_usd: [50, 100],
-    cost_basis: 'Planning estimates, not observed gas quotes: one setup plus four weekly upkeep visits; gas only, excluding refundable principal, bridging, trading fees and funding.',
+    cost_basis: 'Deterministic planning assumptions, not observed quotes. TVL tier selects a test position and first-month target (test capital is part of the target, not added twice). Gas = first-chain tier estimate × (category setup transactions + withdrawal test + upkeep weeks × weekly transactions). Buffer = max(buffer_min_usd, buffer_rate × (target + gas)). First-month total = target position + gas + buffer; position is capital at risk, not a fee. Bridging, trading fees and funding are not separately priced. Hours sum category tasks and chain review time, then clamp to the exposed ranges.',
   },
 };
 
-export const MODEL_VERSION = '3.0.0';
+export const MODEL_VERSION = '4.0.0';
 
 export function isPreToken(p: SnapshotProtocol): boolean {
   return !p.gecko_id && !p.symbol;
@@ -319,14 +352,20 @@ export function boardIssue(snapshot: Snapshot, rows: RadarRow[]): string | null 
 function farmPlan(p: SnapshotProtocol, age: number, constants = MODEL.fitted_farm_constants) {
   const chains = p.chains.slice(0, 3).join(', ') || 'the verified deployment chain (none is listed in this snapshot)';
   const primaryChain = p.chains[0] || 'the verified deployment chain';
-  const hold = Math.max(4, Math.min(52, Math.ceil(age / 7)));
+   const hold = Math.max(constants.hold_weeks_range[0], Math.min(constants.hold_weeks_range[1], Math.ceil(age / constants.days_per_week)));
   const budget = constants.category[p.category] ?? constants.category.default;
-  const gas = constants.gas_usd_per_transaction[primaryChain] ?? constants.default_gas_usd_per_transaction;
+   const gasTier = Object.values(constants.gas_tiers).find(tier => tier.chains.some(chain => chain.toLowerCase() === primaryChain.toLowerCase()))
+     ?? constants.gas_tiers[constants.default_gas_tier];
+   const gas = gasTier.estimate_usd;
   const verificationMinutes = constants.verification_minutes + Math.max(0, p.chains.length - 1) * constants.extra_chain_review_minutes;
   const setupGas = budget.setup_transactions * gas;
   const weeklyGas = budget.weekly_transactions * gas;
   const withdrawalGas = constants.withdrawal_test_transactions * gas;
-  const [positionLow, positionHigh] = constants.test_position_usd;
+   const position = constants.cost_tiers.find(tier => p.tvl_usd >= tier.min_tvl_usd) ?? constants.default_cost_tier;
+   const roundUsd = (value: number) => Math.round(value * constants.currency_scale) / constants.currency_scale;
+   const transactions = budget.setup_transactions + constants.withdrawal_test_transactions + constants.upkeep_weeks * budget.weekly_transactions;
+   const monthlyGas = roundUsd(transactions * gas);
+   const buffer = roundUsd(Math.max(constants.buffer_min_usd, constants.buffer_rate * (position.target_position_usd + monthlyGas)));
   let action: string;
   let weeklyCheck: string;
   switch (p.category) {
@@ -352,17 +391,25 @@ function farmPlan(p: SnapshotProtocol, age: number, constants = MODEL.fitted_far
   }
   const steps = [
     `Open ${p.name}'s official app and compare deployments on ${chains}. Start on ${primaryChain} and confirm contract addresses. Budget ${verificationMinutes} minutes for verification; this read-only step costs $0 in gas.`,
-    `On ${primaryChain}, use ${p.name} to ${action}. Start with a $${positionLow}–$${positionHigh} test position (refundable capital, not included in costs). Allow ${budget.setup_minutes} minutes and about $${setupGas} in gas for entry and approvals.`,
-    `Once each week, revisit ${p.name} on ${primaryChain}: ${weeklyCheck}. Log balances and any points in the official app. Budget ${budget.weekly_minutes} minutes and about $${weeklyGas} in gas per weekly visit for ${constants.upkeep_weeks} weeks.`,
-    `Plan a ${hold}-week hold window for ${p.name} on ${primaryChain}, derived from its ${age}-day snapshot age and bounded to 4–52 weeks. Spend ${constants.exit_review_minutes} minutes setting exit conditions ($0 gas); the monthly cost estimate covers only ${constants.upkeep_weeks} upkeep visits.`,
+    `On ${primaryChain}, use ${p.name} to ${action}. Start with a $${position.test_position_usd} test, then target $${position.target_position_usd} total capital after the withdrawal test; both amounts come from the TVL tier for $${p.tvl_usd} TVL. The test is part of the target, not extra spending. Allow ${budget.setup_minutes} minutes and about $${setupGas} in gas for ${budget.setup_transactions} entry and approval transactions.`,
+    `Once each week, revisit ${p.name} on ${primaryChain}: ${weeklyCheck}. Log balances and any points in the official app. Budget ${budget.weekly_minutes} minutes and about $${weeklyGas} in gas for ${budget.weekly_transactions} transactions per weekly visit for ${constants.upkeep_weeks} weeks.`,
+    `Plan a ${hold}-week hold window for ${p.name} on ${primaryChain}, derived from its ${age}-day snapshot age and bounded to ${constants.hold_weeks_range.join('–')} weeks. Spend ${constants.exit_review_minutes} minutes setting exit conditions ($0 gas). First-month budget: $${position.target_position_usd} position + $${monthlyGas} gas (${transactions} on-chain transactions × $${gas}, tier range $${gasTier.range_usd.join('–$')}) + $${buffer} buffer = $${roundUsd(position.target_position_usd + monthlyGas + buffer)}.`,
     `For ${p.name} on ${primaryChain}, use a separate wallet, limit approvals and test a small withdrawal before increasing size. Allow ${constants.withdrawal_test_minutes} minutes and about $${withdrawalGas} in gas for this withdrawal test.`,
     `Check ${p.name}'s official announcements and governance forum for token news on ${chains}, eligibility dates and claim rules. Bookmark verified links. Allow ${constants.news_minutes_weekly} minutes weekly; this read-only check costs $0 in gas.`,
   ];
   return {
     steps,
-    total_cost_usd: Math.round((setupGas + withdrawalGas + constants.upkeep_weeks * weeklyGas) * 100) / 100,
-    hours_setup: (verificationMinutes + budget.setup_minutes + constants.exit_review_minutes + constants.withdrawal_test_minutes) / 60,
-    hours_weekly: (budget.weekly_minutes + constants.news_minutes_weekly) / 60,
+    total_cost_usd: roundUsd(position.target_position_usd + monthlyGas + buffer),
+    initial_position_usd: position.test_position_usd,
+    target_position_usd: position.target_position_usd,
+    monthly_gas_usd: monthlyGas,
+    buffer_usd: buffer,
+    transactions,
+    gas_usd_per_transaction: gas,
+    hours_setup: Math.max(constants.setup_hours_range[0], Math.min(constants.setup_hours_range[1],
+      (verificationMinutes + budget.setup_minutes + constants.exit_review_minutes + constants.withdrawal_test_minutes) / constants.minutes_per_hour)),
+    hours_weekly: Math.max(constants.weekly_hours_range[0], Math.min(constants.weekly_hours_range[1],
+      (budget.weekly_minutes + constants.news_minutes_weekly) / constants.minutes_per_hour)),
   };
 }
 
@@ -400,6 +447,12 @@ export function radarRow(p: SnapshotProtocol, val: number, rank: number, asOf: s
     token_odds: odds,
     expected_value_usd: Math.floor(val * odds),
     farm_total_cost_usd: plan.total_cost_usd,
+    suggested_initial_position_usd: plan.initial_position_usd,
+    target_position_usd: plan.target_position_usd,
+    monthly_gas_usd: plan.monthly_gas_usd,
+    farm_buffer_usd: plan.buffer_usd,
+    farm_monthly_transactions: plan.transactions,
+    farm_gas_usd_per_transaction: plan.gas_usd_per_transaction,
     farm_hours_setup: plan.hours_setup,
     farm_hours_weekly: plan.hours_weekly,
     watchlist,
