@@ -1,98 +1,44 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Token Launch Radar</title>
-    <link rel="stylesheet" href="app.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Token Launch Radar</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
 </head>
 <body>
-    <header>
-        <div class="header-top">
-            <h1>Token Launch Radar</h1>
-            <div class="meta-info">
-                <span>As of: <span id="as-of">-</span></span>
-                <span>Source: <span id="source">-</span></span>
-                <span>Model: <span id="model-version">-</span></span>
-            </div>
-        </div>
-        <div class="stats-strip" id="stats-strip">
-            <div class="stat-item">Watchlist: <span id="stat-watchlist">-</span></div>
-            <div class="stat-item">Board: <span id="stat-board">-</span></div>
-            <div class="stat-item">Early: <span id="stat-early">-</span></div>
-            <div class="stat-item">Live: <span id="stat-live">-</span></div>
-            <div class="stat-item">Total TVL: <span id="stat-tvl">-</span></div>
-        </div>
-    </header>
-
-    <main>
-        <section class="controls">
-            <input type="text" id="search-box" placeholder="Search protocols...">
-            <select id="filter-category">
-                <option value="">All Categories</option>
-            </select>
-            <select id="filter-chain">
-                <option value="">All Chains</option>
-            </select>
-            <select id="sort-select">
-                <option value="implied_value_usd">Implied Value</option>
-                <option value="tvl_usd">TVL</option>
-                <option value="growth_multiplier">Growth</option>
-            </select>
-        </section>
-
-        <section class="table-container">
-            <table id="radar-table">
-                <thead>
-                    <tr>
-                        <th>Rank</th>
-                        <th>Protocol</th>
-                        <th>Category</th>
-                        <th>Chains</th>
-                        <th>TVL</th>
-                        <th>7d %</th>
-                        <th>Age</th>
-                        <th>Implied Value</th>
-                        <th>Growth</th>
-                        <th>Maturity</th>
-                    </tr>
-                </thead>
-                <tbody></tbody>
-            </table>
-        </section>
-
-        <section class="live-section">
-            <h2>Live Tokens</h2>
-            <table id="live-table">
-                <thead>
-                    <tr>
-                        <th>Name</th>
-                        <th>Market Cap</th>
-                        <th>TVL</th>
-                        <th>Change 7d</th>
-                    </tr>
-                </thead>
-                <tbody></tbody>
-            </table>
-        </section>
-
-        <section class="formula-section">
-            <div class="formula-box">
-                <h3>How the Score Works</h3>
-                <div id="formula-explanation"></div>
-                <p>The Implied Value is calculated based on the protocol's TVL, growth trajectory, and maturity multipliers compared to benchmarked successful launches in the same category.</p>
-            </div>
-        </section>
-    </main>
-
-    <div id="detail-panel" class="detail-panel">
-        <div class="panel-content">
-            <button id="close-panel">&times;</button>
-            <div id="panel-body"></div>
-        </div>
-    </div>
-
-    <script src="data.js"></script>
-    <script src="app.js"></script>
+  <header class="header">
+    <a class="brand" href="#"><span class="radar-mark" aria-hidden="true"><i></i></span><span>Token Launch <strong>Radar</strong></span></a>
+    <div class="header-meta"><span class="snapshot"><span class="status-dot"></span>Snapshot <time id="snapshot-date">—</time></span><span class="version" id="model-version">Model 2.0.0</span><a class="method-link" href="#methodology" data-method>Methodology <span aria-hidden="true">↗</span></a></div>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <div><div class="eyebrow">ON-CHAIN SIGNALS. CLEARER CONVICTION.</div><h1 id="page-title">Find the signal before the launch<span>.</span></h1><p>Pre-token protocols, ranked by model-implied value.</p></div>
+      <div class="sealed"><span class="seal-icon">◇</span><div>Sealed snapshot<span>Transparent model.</span></div></div>
+    </section>
+    <section class="kpi-grid" aria-label="Snapshot overview">
+      <article class="kpi primary"><div class="kpi-label">Watchlist implied value <span>↗</span></div><div class="kpi-number" id="kpi-value">—</div><div class="kpi-caption"><span class="mini-dot"></span>Total across <span id="watchlist-count">—</span> watched protocols</div></article>
+      <article class="kpi"><div class="kpi-label">Board size</div><div class="kpi-number" id="kpi-board">—</div><div class="kpi-caption">Protocols on your radar</div></article>
+      <article class="kpi"><div class="kpi-label">Watchlist coverage</div><div class="kpi-number" id="kpi-coverage">—</div><div class="kpi-caption" id="coverage-caption">—</div><div class="coverage-track"><span id="coverage-bar"></span></div></article>
+      <article class="kpi"><div class="kpi-label">Median age</div><div class="kpi-number" id="kpi-age">—</div><div class="kpi-caption">Since first protocol listing</div></article>
+      <article class="kpi"><div class="kpi-label">Total TVL tracked</div><div class="kpi-number" id="kpi-tvl">—</div><div class="kpi-caption">Capital across the entire board</div></article>
+    </section>
+    <section class="board" aria-labelledby="board-title">
+      <div class="board-heading"><div class="tabs" role="tablist" aria-label="Protocol views"><button id="board-title" class="tab active" role="tab" aria-selected="true" data-view="board">Discovery board <span id="board-badge">—</span></button><button class="tab" role="tab" aria-selected="false" data-view="live">Live benchmarks <span id="live-badge">—</span></button></div><span class="board-note"><span class="mini-dot"></span><span id="board-note">Ranked by implied value</span></span></div>
+      <div class="filters" id="filters">
+        <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><input id="search" type="search" placeholder="Search protocols or chains…" aria-label="Search protocols or chains"><kbd>/</kbd></label>
+        <label class="select-wrap"><span class="sr-only">Category</span><select id="category"><option value="">All categories</option></select></label>
+        <label class="select-wrap"><span class="sr-only">Chain</span><select id="chain"><option value="">All chains</option></select></label>
+        <label class="select-wrap"><span class="sr-only">Confidence</span><select id="confidence"><option value="">All confidence</option><option value="high">High confidence</option><option value="medium">Medium confidence</option><option value="low">Low confidence</option></select></label>
+      </div>
+      <div class="results-bar"><div class="quick-filters" aria-label="Quick filters"><span class="filter-label">Quick filters</span><button class="chip" data-filter="watchlist" aria-pressed="false"><span aria-hidden="true">☆</span> Watchlist only</button><button class="chip" data-filter="tvl" aria-pressed="false">High TVL &gt; $100M</button><button class="chip" data-filter="young" aria-pressed="false">Young &lt; 180d</button><button id="reset" class="reset" hidden>Reset</button></div><span id="results-count" role="status" aria-live="polite">Loading sealed snapshot…</span></div>
+      <div class="table-scroll" tabindex="0" aria-label="Protocol board"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table><div id="empty" class="empty" hidden><h3>No signals match these filters</h3><p>Try a broader search.</p><button class="chip" data-reset>Reset filters</button></div></div>
+      <div class="board-footer"><span><span class="legend-line"></span><span id="value-legend">Value bars are relative to the top-ranked protocol</span></span><a href="#methodology" data-method>How is implied value calculated? <span aria-hidden="true">↗</span></a></div>
+    </section>
+    <footer class="footer"><span class="footer-brand"><span class="mini-dot"></span> TOKEN LAUNCH RADAR</span><p id="data-footer">Sealed DefiLlama snapshot · Model 2.0.0</p></footer>
+  </main>
+  <dialog id="drawer" aria-labelledby="drawer-title"><div class="drawer-top"><span class="eyebrow" id="drawer-eyebrow"></span><button class="close-button" data-close aria-label="Close panel">×</button></div><div id="drawer-content"></div></dialog>
 </body>
 </html>
